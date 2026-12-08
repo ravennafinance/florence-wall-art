@@ -82,7 +82,8 @@ def building_height_mm(f, cfg: dict) -> float:
         if "height" in t:
             h = float(t["height"].split()[0])
         elif "building:levels" in t:
-            h = float(t["building:levels"]) * bc["floor_height_m"]
+            floors = min(float(t["building:levels"]), bc.get("max_floors_1490", 99))
+            h = floors * bc["floor_height_m"]
     except ValueError:
         h = None
     if h is None:
@@ -91,7 +92,7 @@ def building_height_mm(f, cfg: dict) -> float:
         if f.geom.area / (k * k) > bc["palazzo_area_m2"]:
             floors = max(floors, bc["palazzo_floors"])
         h = floors * bc["floor_height_m"]
-    return h * k
+    return h * k * bc.get("vertical_scale", 1.0)
 
 
 def building_mesh(poly: Polygon, base_z: float, wall_h: float, cfg: dict) -> list[trimesh.Trimesh]:

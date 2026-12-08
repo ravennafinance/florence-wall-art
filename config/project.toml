@@ -26,7 +26,9 @@ exaggeration = 1.0
 [buildings]
 floor_height_m = 3.6
 default_floors_min = 3
-default_floors_max = 5
+default_floors_max = 4
+max_floors_1490 = 4      # OSM floor counts include later additions; cap to the 1490 city
+vertical_scale = 1.0     # extra squash or stretch for ordinary houses, 1.0 = true scale
 palazzo_area_m2 = 600    # footprints bigger than this get palazzo treatment
 palazzo_floors = 4
 min_courtyard_m2 = 30    # D10: keep inner courtyards and cloisters at least this big
@@ -47,7 +49,7 @@ inner_height_factor = 0.8
 height_jitter_floors = 1    # neighbouring houses differ by up to this many floors
 roof_pitch_deg = 24         # terracotta roofs, roughly 20 to 30 degrees
 roof_layer_mm = 0.2         # one roof step per print layer
-roof_max_height_m = 4.5     # caps the ridge on deep buildings
+roof_max_height_m = 3.5     # caps the ridge on deep buildings
 keep_whole_if_named = true  # named palazzi keep one roof around their courtyard
 
 [landmarks]
