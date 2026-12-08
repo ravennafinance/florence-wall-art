@@ -4,7 +4,7 @@ Usage:
     python build_panel.py data/raw/florence_band.osm [--no-landmarks]
 
 Writes to out/panel/:
-    tiles/tile_r{row}_c{col}.3mf   one per tile, objects per colour role
+    tiles/tile_r{row}_c{col}.3mf   one per tile, one object with a part per colour role
     overview.png                   the whole panel with grazing light
     tiles.png                      tile outlines over the overview
     report.txt                     tile sizes, plate fit, volumes
@@ -22,7 +22,7 @@ import numpy as np
 import trimesh
 from shapely.geometry import box
 
-from florence import config, fill, model, preview
+from florence import config, fill, landmarks as lmk, model, preview, threemf
 from florence.osm import Projector, load_osm
 
 BONE = np.array([0.93, 0.91, 0.86])
@@ -45,6 +45,23 @@ def main(osm_path: str, skip_landmarks: bool):
     tw, th = W / ncol, H / nrow
     slack_x = (tc["max_size_mm"] - tw) / 2
     slack_y = (tc["max_size_mm"] - th) / 2
+    for f in data.of("building"):
+        if f.tags.get("name") in cfg["history"]["as_houses"]:
+            f.tags = {"building": "yes", "generated": "post_1490"}
+    # landmarks become inserts (D8): tag their footprints so tiles leave a socket
+    lm_feats = {}
+    if not skip_landmarks:
+        for lm in landmarks:
+            if lm.get("model") == "bridge":
+                continue
+            feats = [f for f in data.of("building") if f.geom.intersects(panel) and (
+                     f.tags.get("name") in lm.get("match_name", [])
+                     or f.tags.get("wikidata") in lm.get("match_wikidata", []))]
+            for f in feats:
+                f.tags["landmark"] = lm["key"]
+            if feats:
+                lm_feats[lm["key"]] = (lm, feats)
+        print("landmarks:", ", ".join(lm_feats) or "none", flush=True)
     extra = fill.compute(data, panel, cfg)
     data.features += extra
     trees = fill.trees(data, [], panel, cfg)
@@ -60,7 +77,7 @@ def main(osm_path: str, skip_landmarks: bool):
     # each building belongs to the tile holding its centroid (D11: seams run around buildings)
     owner = {}
     for f in data.of("building"):
-        if not f.geom.intersects(panel):
+        if not f.geom.intersects(panel) or f.tags.get("landmark"):
             continue
         c = f.geom.centroid
         col = int(np.clip((c.x + W / 2) // tw, 0, ncol - 1))
@@ -78,23 +95,50 @@ def main(osm_path: str, skip_landmarks: bool):
     plate = 256.0
     print(f'{nrow} x {ncol} tiles of {tw:.0f} x {th:.0f} mm', flush=True)
     t0 = time.time()
+    only = next((a.split("=", 1)[1].split(",") for a in sys.argv if a.startswith("--tiles=")), None)
     for (r, c), sq in squares.items():
+        if only and f"r{r}c{c}" not in only:
+            continue
         parts = model.build_tile(data, sq, cfg, landmarks, proj, owner=owner, tile_id=(r, c),
                                  panel=panel, skip_landmarks=skip_landmarks, trees=trees)
         heights += list(model.HEIGHTS)
-        scene = trimesh.Scene()
+        placed = {}
         for name, mesh in parts.items():
             m = mesh.copy()
             m.apply_translation((-sq.centroid.x, -sq.centroid.y, 0))  # centre on the plate
-            scene.add_geometry(m, node_name=name, geom_name=name)
-        scene.export(out / "tiles" / f"tile_r{r}_c{c}.3mf")
-        (mn, mx) = scene.bounds
+            placed[name] = m
+        # one object, one part per colour role (no slicer overlap / floating warnings)
+        threemf.write(out / "tiles" / f"tile_r{r}_c{c}.3mf", placed, f"tile_r{r}_c{c}")
+        mn = np.min([m.bounds[0] for m in placed.values()], axis=0)
+        mx = np.max([m.bounds[1] for m in placed.values()], axis=0)
         size = mx - mn
         vol = sum(m.volume for m in parts.values()) / 1000
         fits = size[0] <= plate and size[1] <= plate
         report.append(f"r{r} c{c}: {size[0]:.0f} x {size[1]:.0f} x {size[2]:.0f} mm, "
                       f"{vol:.0f} cm3 solid{'' if fits else '  DOES NOT FIT PLATE'}")
         print(report[-1], f"({time.time() - t0:.0f}s)", flush=True)
+
+    # build each landmark insert once, for the whole panel
+    (out / "inserts").mkdir(exist_ok=True)
+    for key, (lm, feats) in lm_feats.items():
+        model.HEIGHTS.clear()
+        model.ROLE[0] = "landmark"
+        from shapely.ops import unary_union
+        fp = unary_union([f.geom for f in feats]).intersection(panel)
+        mesh = lmk.build(key, lm, fp, cfg)
+        if mesh is None:
+            continue
+        # the insert stands in a socket on the (possibly raised) slope
+        c0 = fp.representative_point()
+        dz = model.lift_at(model.slope_bands(cfg, proj, fp), c0.x, c0.y)
+        heights += [(g, z + dz, r) for g, z, r in model.HEIGHTS]
+        m = mesh.copy()
+        c = fp.centroid
+        m.apply_translation((-c.x, -c.y, -m.bounds[0][2]))
+        m.export(out / "inserts" / f"{key}.stl")
+        ext = m.bounds[1] - m.bounds[0]
+        report.append(f"insert {key}: {ext[0]:.0f} x {ext[1]:.0f} x {ext[2]:.0f} mm, {m.volume / 1000:.0f} cm3 solid")
+        print(report[-1], flush=True)
 
     lv = model.levels(cfg)
     ppm = 1.5
@@ -109,13 +153,16 @@ def main(osm_path: str, skip_landmarks: bool):
 
     fig, ax = plt.subplots(figsize=(25, 10), dpi=100)
     ax.imshow(img, extent=(-W / 2, W / 2, -H / 2, H / 2))
+    only = next((a.split("=", 1)[1].split(",") for a in sys.argv if a.startswith("--tiles=")), None)
     for (r, c), sq in squares.items():
+        if only and f"r{r}c{c}" not in only:
+            continue
         x, y = sq.exterior.xy
         ax.plot(x, y, color="#c0392b", lw=0.6, alpha=0.6)
         ax.text(sq.centroid.x, sq.centroid.y, f"r{r}c{c}", color="#c0392b", fontsize=8, ha="center", alpha=0.7)
     ax.set_axis_off(); plt.tight_layout(); fig.savefig(out / "tiles.png"); plt.close(fig)
 
-    total = sum(float(l.split(",")[1].split()[0]) for l in report)
+    total = sum(float(l.split(",")[1].split()[0]) for l in report if l.startswith("r"))
     report.append(f"total solid volume {total / 1000:.1f} litres (about {total * 1.24 / 1000:.1f} kg PLA if 100% solid)")
     (out / "report.txt").write_text("\n".join(report) + "\n")
     print(report[-1])

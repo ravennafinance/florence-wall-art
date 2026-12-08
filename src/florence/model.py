@@ -110,9 +110,12 @@ def building_mesh(poly: Polygon, base_z: float, wall_h: float, cfg: dict) -> lis
     return meshes
 
 
-def house_meshes(f, poly: Polygon, base_z: float, wall_h: float, cfg: dict) -> list[trimesh.Trimesh]:
+def house_meshes(f, poly: Polygon, base_z: float, wall_h: float, cfg: dict,
+                 ground_z: float | None = None) -> list[trimesh.Trimesh]:
     """Split a block into houses, vary their heights, and give each a pitched roof.
-    Adds tower houses, altane (roof loggias) and whole palazzi around a courtyard."""
+    Adds tower houses, altane (roof loggias) and whole palazzi around a courtyard.
+    Walls start at base_z; heights count from ground_z (street level)."""
+    lift = 0.0 if ground_z is None else ground_z - base_z
     k = 1000.0 / cfg["panel"]["scale"]
     hc, vc = cfg["houses"], cfg["variety"]
     seed = cfg["buildings"]["seed"]
@@ -124,7 +127,7 @@ def house_meshes(f, poly: Polygon, base_z: float, wall_h: float, cfg: dict) -> l
     if palazzo or named:
         plots = [(poly, poly, 1.0)]
         if palazzo and not named and "building:levels" not in f.tags:
-            wall_h = cfg["buildings"]["palazzo_floors"] * vc["palazzo_floor_height_m"] * k * cfg["buildings"].get("vertical_scale", 1.0)
+            wall_h = cfg["buildings"]["palazzo_floors"] * vc["palazzo_floor_height_m"] * k * cfg["buildings"].get("vertical_scale", 1.0) + lift
     else:
         plots = houses.split_block(poly, k, cfg, f.osm_id)
     floor = cfg["buildings"]["floor_height_m"] * k
@@ -132,11 +135,11 @@ def house_meshes(f, poly: Polygon, base_z: float, wall_h: float, cfg: dict) -> l
     for i, (plot, band, factor) in enumerate(plots):
         rng = houses.rng_for(f"{f.osm_id}:{i}", seed)
         jitter = rng.integers(-hc["height_jitter_floors"], hc["height_jitter_floors"] + 1) * floor
-        h = max(2 * floor, wall_h * factor + jitter)
+        h = max(2 * floor + lift, (wall_h - lift) * factor + lift + jitter)
         roll = rng.random()
         if len(plots) > 1 and plot.area < 120 * k * k and roll < vc["tower_share"]:
             lo, hi = vc["tower_height_m"]
-            h = rng.uniform(lo, hi) * k
+            h = rng.uniform(lo, hi) * k + lift
             out += extrude(plot, base_z, base_z + h)
             for layer, z0, z1 in houses.roof_layers(plot, plot, base_z + h, cfg, k, pitch=18):
                 out += extrude(layer, z0, z1)
@@ -174,6 +177,8 @@ def match_landmark(f, landmarks: list[dict], proj=None, water=None) -> dict | No
     for lm in landmarks:
         if name and name in lm.get("match_name", []):
             return lm
+        if f.tags.get("wikidata") and f.tags["wikidata"] in lm.get("match_wikidata", []):
+            return lm
         if proj is not None and "match_point" in lm:
             px, py = proj(*lm["match_point"])
             r = lm.get("match_radius_m", 50) * proj.k
@@ -182,6 +187,40 @@ def match_landmark(f, landmarks: list[dict], proj=None, water=None) -> dict | No
                 if not lm.get("over_water") or (water is not None and water.contains(c)):
                     return lm
     return None
+
+
+def slope_bands(cfg: dict, proj, area: Polygon) -> list[tuple[Polygon, float]]:
+    """Modelled hill (D10, "flat with Boboli slope"): concentric terraces around a summit,
+    like stacked card in an architect's model. Returns (region, lift_mm) pairs covering `area`."""
+    sc = cfg.get("terrain", {}).get("slope", {})
+    if not sc.get("enabled") or proj is None or area.is_empty:
+        return [(area, 0.0)]
+    k = proj.k
+    sx, sy = proj(*sc["summit"])
+    top, step = sc["top_mm"], sc["step_mm"]
+    r_in, r_out = sc["inner_m"] * k, sc["outer_m"] * k
+    n = max(1, int(round(top / step)))
+    bands, inner = [], None
+    for i in range(n, 0, -1):  # i = number of steps up, top first
+        r = r_in + (r_out - r_in) * (n - i) / n
+        disc = Point(sx, sy).buffer(r, 128)
+        ring = disc if inner is None else disc.difference(inner)
+        part = ring.intersection(area)
+        if not part.is_empty:
+            bands.append((part, i * step))
+        inner = disc
+    rest = area.difference(inner)
+    if not rest.is_empty:
+        bands.append((rest, 0.0))
+    return bands
+
+
+def lift_at(bands, x: float, y: float) -> float:
+    pt = Point(x, y)
+    for poly, z in bands:
+        if z and poly.intersects(pt):
+            return z
+    return 0.0
 
 
 def build_tile(data: OsmData, tile_square: Polygon, cfg: dict, landmarks: list[dict], proj=None,
@@ -216,7 +255,8 @@ def build_tile(data: OsmData, tile_square: Polygon, cfg: dict, landmarks: list[d
             unary_union([f.geom for f in others]))
         if panel is not None:
             tile_poly = tile_poly.intersection(panel)
-        cut = [f for f in data.of("building") if f.osm_id not in owner and f.geom.intersects(tile_square)]
+        cut = [f for f in data.of("building") if f.osm_id not in owner and not f.tags.get("landmark")
+               and f.geom.intersects(tile_square)]
         owned = mine + cut
     elif cfg["tiles"]["seam_mode"] == "streets":
         tile_poly = unary_union([core] + [f.geom for f in owned]).difference(
@@ -225,6 +265,13 @@ def build_tile(data: OsmData, tile_square: Polygon, cfg: dict, landmarks: list[d
         tile_poly = tile_square
         owned = owned + foreign
 
+    # sockets for landmark inserts (D8): a shallow recess the insert's plug drops into
+    from .landmarks import CLEARANCE_MM, PLUG_MM
+    import shapely
+    tile_poly = shapely.set_precision(shapely.make_valid(tile_poly), 0.001)
+    sockets = unary_union([f.geom.buffer(CLEARANCE_MM, join_style=2) for f in data.of("building")
+                           if f.tags.get("landmark") and f.geom.intersects(tile_poly)])
+    sockets = shapely.intersection(shapely.make_valid(sockets), tile_poly, grid_size=0.001)
     tile_water = water.intersection(tile_poly)
     land = tile_poly.difference(water)
     green = unary_union([f.geom for f in data.of("green")]).intersection(land)
@@ -239,37 +286,72 @@ def build_tile(data: OsmData, tile_square: Polygon, cfg: dict, landmarks: list[d
     bridges = unary_union(bridge_decks).intersection(tile_poly)
 
     parts: dict[str, list] = {"ground": [], "river": [], "green": [], "buildings": []}
+    # snap everything to one 1 µm grid: keeps GEOS overlays robust on near-coincident edges
+    def snap(g):
+        g = shapely.set_precision(shapely.make_valid(g), 0.001)
+        return unary_union(polygons(g)) if g.geom_type == "GeometryCollection" else g
+    land, green, tile_water, bridges, sockets = map(snap, (land, green, tile_water, bridges, sockets))
+    bands = [(snap(b), dz) for b, dz in slope_bands(cfg, proj, land)]
+    I = lambda a, b: shapely.intersection(a, b, grid_size=0.001)
+    D = lambda a, b: shapely.difference(a, b, grid_size=0.001)
+    for band, dz in bands:
+        ROLE[0] = "ground"
+        parts["ground"] += extrude(D(D(band, green), sockets), 0, lv.ground_top + dz)
+        parts["ground"] += extrude(I(sockets, band), 0, lv.ground_top - PLUG_MM + dz)
+        ROLE[0] = "green"
+        g = I(green, band)
+        parts["green"] += extrude(g, 0, lv.green_top + dz)
+        if trees:
+            parts["green"] += tree_meshes(trees, g, lv.green_top - 0.3 + dz)
     ROLE[0] = "ground"
-    parts["ground"] += extrude(land.difference(green), 0, lv.ground_top)
-    parts["ground"] += extrude(bridges.intersection(tile_water), 0, lv.ground_top)
+    parts["ground"] += extrude(I(bridges, tile_water), 0, lv.ground_top)
     ROLE[0] = "river"
-    parts["river"] += extrude(tile_water.difference(bridges), 0, lv.river_top)
-    ROLE[0] = "green"
-    parts["green"] += extrude(green, 0, lv.green_top)
-    if trees:
-        parts["green"] += tree_meshes(trees, green, lv.green_top - 0.3)
+    parts["river"] += extrude(D(tile_water, bridges), 0, lv.river_top)
 
     lmc = cfg["landmarks"]
     ROLE[0] = "buildings"
     for f in owned:
+        if f.tags.get("landmark"):
+            continue
         lm = None if skip_landmarks else match_landmark(f, landmarks, proj, water)
         geom = f.geom.intersection(tile_poly)
-        # Buildings standing over the river go down to the tile bottom so they print without overhangs.
-        base_z = 0.0 if water.contains(f.geom.centroid) else lv.ground_top
+        # Every building stands on the build plate (z=0); the ground is cut around it below.
+        # So no object floats on another and no two objects overlap (slicer warnings).
+        base_z = 0.0
+        c = f.geom.representative_point()
+        street = lv.ground_top + lift_at(bands, c.x, c.y)
         for p in polygons(geom):
             p = _fill_small_holes(p, min_court)
             if lm is not None:
                 h = lm.get("height_m", 0) * k or building_height_mm(f, cfg)
                 h = compress_height(h, lmc["compress_above_mm"], lmc["height_cap_mm"])
-                h += lv.ground_top - base_z
+                h += street - base_z
                 ROLE[0] = "landmark"
                 parts.setdefault(f"insert_{lm['key']}", []).extend(building_mesh(p, base_z, h, cfg))
                 continue
             ROLE[0] = "buildings"
             h = compress_height(building_height_mm(f, cfg), lmc["compress_above_mm"], lmc["height_cap_mm"])
-            parts["buildings"] += house_meshes(f, p, base_z, h + lv.ground_top - base_z, cfg)
+            parts["buildings"] += house_meshes(f, p, base_z, h + street - base_z, cfg, street)
 
-    return {name: solid_union(ms) for name, ms in parts.items() if ms}
+    out = {name: solid_union(ms) for name, ms in parts.items() if ms}
+    cutters = [m for n, m in out.items() if n == "buildings" or n.startswith("insert_")]
+    if cutters:
+        cut = _manifold(trimesh.util.concatenate(cutters))
+        for n in ("ground", "river", "green"):
+            if n in out:
+                out[n] = _to_trimesh(_manifold(out[n]) - cut)
+    return {n: m for n, m in out.items() if len(m.faces)}
+
+
+def _manifold(m: trimesh.Trimesh):
+    import manifold3d as mf
+    return mf.Manifold(mf.Mesh(vert_properties=np.asarray(m.vertices, dtype=np.float32),
+                               tri_verts=np.asarray(m.faces, dtype=np.uint32)))
+
+
+def _to_trimesh(mm) -> trimesh.Trimesh:
+    u = mm.to_mesh()
+    return trimesh.Trimesh(vertices=u.vert_properties[:, :3], faces=u.tri_verts, process=False)
 
 
 def solid_union(meshes: list[trimesh.Trimesh]) -> trimesh.Trimesh:

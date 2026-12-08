@@ -1,64 +1,71 @@
-# Landmarks printed as separate inserts (D8). Matched on OSM name or wikidata.
-# "source" can be "osm" (placeholder from OSM footprint), "code" (built by script), or a path to a model file (D9).
-# Heights are approximate first values; check before printing.
-[[landmark]]
-key = "ponte_vecchio"
-match_name = ["Ponte Vecchio"]
-match_point = [11.25315, 43.76800]   # the shops on the bridge carry no name in OSM
-match_radius_m = 60
-over_water = true
-source = "osm"
+# Landmarks printed as separate inserts (D8), code-built and set in 1490 (D9).
+# Matched on the OSM building name. Heights in real metres, approximate; check before printing.
+# model: duomo, baptistery, palazzo_vecchio, tower_block, church, tower, block, bridge
+# To use your own model instead, add: source = "models/duomo.stl"
 
 [[landmark]]
 key = "duomo"
-match_name = ["Cattedrale di Santa Maria del Fiore", "Duomo di Firenze"]
-source = "osm"
-height_m = 114
+match_name = ["Cattedrale di Santa Maria del Fiore"]
+model = "duomo"
+nave_m = 42
+aisle_m = 28
+dome_at = 0.68          # where the dome sits along the church, 0 = facade, 1 = apse
 
 [[landmark]]
 key = "campanile"
 match_name = ["Campanile di Giotto"]
-source = "osm"
+model = "tower"
 height_m = 85
 
 [[landmark]]
 key = "battistero"
 match_name = ["Battistero di San Giovanni"]
-source = "osm"
-height_m = 31
+model = "baptistery"
 
 [[landmark]]
 key = "palazzo_vecchio"
 match_name = ["Palazzo Vecchio"]
-source = "osm"
-height_m = 94
+model = "palazzo_vecchio"
+clip_axis = [0.0, 0.5]   # the 1299 palace; the eastern extensions are 16th century
+tower_m = 94
+tower_at = 0.08         # along the long axis from the west (Piazza della Signoria) side
+tower_side_m = 0
 
 [[landmark]]
 key = "bargello"
 match_name = ["Palazzo del Bargello", "Museo Nazionale del Bargello"]
-source = "osm"
-height_m = 57
+match_wikidata = ["Q15076422"]  # OSM has the Bargello without a name
+model = "tower_block"
+height_m = 30
+tower_m = 57
+tower_at = 0.12
 
 [[landmark]]
 key = "orsanmichele"
-match_name = ["Orsanmichele", "Chiesa di Orsanmichele"]
-source = "osm"
-height_m = 40
+match_name = ["Orsanmichele", "Chiesa di Orsanmichele", "Chiesa e Museo di Orsanmichele"]
+model = "block"
+height_m = 38
 
 [[landmark]]
 key = "santa_croce"
 match_name = ["Basilica di Santa Croce"]
-source = "osm"
+model = "church"
 height_m = 30
+
+[[landmark]]
+key = "santo_spirito"
+match_name = ["Basilica di Santo Spirito", "Basilica di Santa Maria del Santo Spirito"]
+model = "church"
+height_m = 28
 
 [[landmark]]
 key = "palazzo_pitti"
 match_name = ["Palazzo Pitti"]
-source = "osm"
-height_m = 36
+model = "block"
+clip_axis = [0.36, 0.64]   # in 1490 only the central seven bays stood; the wings came later
+height_m = 34
 
 [[landmark]]
-key = "santo_spirito"
-match_name = ["Basilica di Santo Spirito"]
-source = "osm"
-height_m = 30
+key = "ponte_vecchio"
+match_name = ["Ponte Vecchio"]
+model = "bridge"         # built from the OSM shops in the tiles for now

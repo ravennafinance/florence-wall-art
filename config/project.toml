@@ -21,8 +21,23 @@ river_depth_mm = 6.0     # D10: Arno recessed below the embankments
 river_floor_mm = 1.6     # minimum material under the river
 
 [terrain]
-enabled = false          # D10: true-scale DEM, switched on once TINITALY data is in
+enabled = false          # D10: tested with Copernicus GLO-30: the centre is flat within its noise, see notes
+dem_path = "data/raw/cop30_N43_E011.tif"
+dem_top_lat = 44.0
+dem_left_lon = 11.0
+base_m = 50              # riverbank level; everything below stays at street level
+open_m = 120             # removes rooftops from the surface model
+blur_m = 60
+step_mm = 2.0            # terrace height, like stacked card in an architect's model
 exaggeration = 1.0
+
+[terrain.slope]           # Sam's choice: flat city + a modelled, stepped Boboli hill (bottom left)
+enabled = true
+summit = [11.2480, 43.7640]  # lon, lat the terraces are centred on (just below the panel edge)
+top_mm = 12.0              # total lift at the top (10-15 mm agreed)
+step_mm = 2.0              # height of one terrace
+inner_m = 120              # radius of the top terrace, in metres
+outer_m = 300              # where the slope meets street level
 
 [buildings]
 floor_height_m = 3.6
@@ -53,6 +68,10 @@ roof_layer_mm = 0.2         # one roof step per print layer
 roof_max_height_m = 3.5     # caps the ridge on deep buildings
 keep_whole_if_named = true  # named palazzi keep one roof around their courtyard
 
+[history]
+# Buildings that did not exist in 1490. Their footprint is rebuilt as ordinary houses (D7).
+as_houses = ["Galleria degli Uffizi"]   # built 1560-1581; before that, houses, the Mint and San Piero Scheraggio
+
 [fill]
 # D7: open space as it was in 1490
 house_squares = ["Piazza della Repubblica"]   # squares that were dense quarters in 1490
@@ -82,8 +101,8 @@ palazzo_max_m2 = 2500    # footprints with a real courtyard and up to this size 
 
 [landmarks]
 # D5: heights compress above this cap. D8: landmarks print as separate inserts.
-height_cap_mm = 45
-compress_above_mm = 30
+height_cap_mm = 75
+compress_above_mm = 40
 
 [colors]
 # D4: Bone White base, muted accents picked from renders. Roles map to AMS slots.

@@ -34,7 +34,7 @@ def classify(tags: dict) -> str:
         return "wall"
     if "building:part" in tags and "building" not in tags:
         return "building_part"  # kept for landmark modelling, not for generic houses
-    if "building" in tags:
+    if "building" in tags and tags["building"] != "no":
         return "building"
     if tags.get("natural") == "water" or tags.get("waterway") == "riverbank" or tags.get("water") == "river":
         return "water"
