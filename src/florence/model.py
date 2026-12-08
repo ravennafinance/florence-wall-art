@@ -107,15 +107,23 @@ def building_mesh(poly: Polygon, base_z: float, wall_h: float, cfg: dict) -> lis
     return meshes
 
 
-def match_landmark(f, landmarks: list[dict]) -> dict | None:
+def match_landmark(f, landmarks: list[dict], proj=None, water=None) -> dict | None:
+    """Match by OSM name, or by a point and radius (optionally only buildings over water)."""
     name = f.tags.get("name", "")
     for lm in landmarks:
         if name and name in lm.get("match_name", []):
             return lm
+        if proj is not None and "match_point" in lm:
+            px, py = proj(*lm["match_point"])
+            r = lm.get("match_radius_m", 50) * proj.k
+            c = f.geom.centroid
+            if (c.x - px) ** 2 + (c.y - py) ** 2 <= r * r:
+                if not lm.get("over_water") or (water is not None and water.contains(c)):
+                    return lm
     return None
 
 
-def build_tile(data: OsmData, tile_square: Polygon, cfg: dict, landmarks: list[dict]) -> dict[str, trimesh.Trimesh]:
+def build_tile(data: OsmData, tile_square: Polygon, cfg: dict, landmarks: list[dict], proj=None) -> dict[str, trimesh.Trimesh]:
     HEIGHTS.clear()
     lv = levels(cfg)
     bc = cfg["buildings"]
@@ -146,7 +154,15 @@ def build_tile(data: OsmData, tile_square: Polygon, cfg: dict, landmarks: list[d
     tile_water = water.intersection(tile_poly)
     land = tile_poly.difference(water)
     green = unary_union([f.geom for f in data.of("green")]).intersection(land)
-    bridges = unary_union([f.geom for f in data.of("bridge")]).intersection(tile_poly)
+    bridge_decks = [f.geom for f in data.of("bridge")]
+    for f in data.of("highway"):
+        if f.tags.get("bridge") in ("yes", "viaduct") and f.geom.intersects(water):
+            try:
+                width = float(f.tags.get("width", "12").split()[0])
+            except ValueError:
+                width = 12.0
+            bridge_decks.append(f.geom.buffer(width * k / 2, cap_style=2))
+    bridges = unary_union(bridge_decks).intersection(tile_poly)
 
     parts: dict[str, list] = {"ground": [], "river": [], "green": [], "buildings": []}
     parts["ground"] += extrude(land.difference(green), 0, lv.ground_top)
@@ -156,20 +172,37 @@ def build_tile(data: OsmData, tile_square: Polygon, cfg: dict, landmarks: list[d
 
     lmc = cfg["landmarks"]
     for f in owned:
-        lm = match_landmark(f, landmarks)
+        lm = match_landmark(f, landmarks, proj, water)
         geom = f.geom.intersection(tile_poly)
+        # Buildings standing over the river go down to the tile bottom so they print without overhangs.
+        base_z = 0.0 if water.contains(f.geom.centroid) else lv.ground_top
         for p in polygons(geom):
             p = _fill_small_holes(p, min_court)
             if lm is not None:
                 h = lm.get("height_m", 0) * k or building_height_mm(f, cfg)
                 h = compress_height(h, lmc["compress_above_mm"], lmc["height_cap_mm"])
-                parts.setdefault(f"insert_{lm['key']}", []).extend(building_mesh(p, lv.ground_top, h, cfg))
+                h += lv.ground_top - base_z
+                parts.setdefault(f"insert_{lm['key']}", []).extend(building_mesh(p, base_z, h, cfg))
                 continue
             h = compress_height(building_height_mm(f, cfg), lmc["compress_above_mm"], lmc["height_cap_mm"])
-            # Buildings over the river (Ponte Vecchio shops) stand on the bridge deck.
-            parts["buildings"] += building_mesh(p, lv.ground_top, h, cfg)
+            parts["buildings"] += building_mesh(p, base_z, h + lv.ground_top - base_z, cfg)
 
-    return {name: trimesh.util.concatenate(ms) for name, ms in parts.items() if ms}
+    return {name: solid_union(ms) for name, ms in parts.items() if ms}
+
+
+def solid_union(meshes: list[trimesh.Trimesh]) -> trimesh.Trimesh:
+    """Merge overlapping solids into one watertight body so slicers don't complain."""
+    import manifold3d as mf
+    ms = []
+    for m in meshes:
+        mm = mf.Manifold(mf.Mesh(vert_properties=np.asarray(m.vertices, dtype=np.float32),
+                                 tri_verts=np.asarray(m.faces, dtype=np.uint32)))
+        if not mm.is_empty():
+            ms.append(mm)
+    if not ms:
+        return trimesh.util.concatenate(meshes)
+    u = mf.Manifold.batch_boolean(ms, mf.OpType.Add).to_mesh()
+    return trimesh.Trimesh(vertices=u.vert_properties[:, :3], faces=u.tri_verts, process=True)
 
 
 def tile_square(center_xy: tuple[float, float], size: float) -> Polygon:

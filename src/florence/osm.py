@@ -32,7 +32,9 @@ class OsmData:
 def classify(tags: dict) -> str:
     if tags.get("barrier") == "city_wall" or tags.get("historic") == "city_wall":
         return "wall"
-    if "building" in tags or tags.get("building:part"):
+    if "building:part" in tags and "building" not in tags:
+        return "building_part"  # kept for landmark modelling, not for generic houses
+    if "building" in tags:
         return "building"
     if tags.get("natural") == "water" or tags.get("waterway") == "riverbank" or tags.get("water") == "river":
         return "water"

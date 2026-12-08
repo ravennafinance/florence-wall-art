@@ -4,6 +4,9 @@
 [[landmark]]
 key = "ponte_vecchio"
 match_name = ["Ponte Vecchio"]
+match_point = [11.25315, 43.76800]   # the shops on the bridge carry no name in OSM
+match_radius_m = 60
+over_water = true
 source = "osm"
 
 [[landmark]]

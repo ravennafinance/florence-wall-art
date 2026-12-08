@@ -20,7 +20,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import trimesh
 
-from florence import config, model, preview
+from florence import config, model, oblique, preview
 from florence.osm import Projector, load_osm
 
 BONE = np.array([0.93, 0.91, 0.86])
@@ -38,7 +38,7 @@ def main(osm_path: str):
     print("features:", counts)
 
     square = model.tile_square((0, 0), t["size_mm"])
-    parts = model.build_tile(data, square, cfg, landmarks)
+    parts = model.build_tile(data, square, cfg, landmarks, proj)
     out = Path("out/test_tile"); out.mkdir(parents=True, exist_ok=True)
 
     scene = trimesh.Scene()
@@ -61,6 +61,7 @@ def main(osm_path: str):
     flat = np.sin(np.radians(25))  # brightness of flat ground
     img = np.clip(col * (0.25 + 0.75 * sh[..., None] / flat), 0, 1)
     plt.imsave(out / "preview.png", img)
+    oblique.render(hm, ppm, str(out / "preview_oblique.png"), river_top=lv.river_top)
     print("wrote", out)
 
 
