@@ -1,0 +1,178 @@
+"""Turn OSM features into printable meshes for one tile.
+
+Objects per tile (one per colour role, so the AMS can colour per object, D4):
+  ground     street and piazza level slab
+  river      recessed Arno surface (D10)
+  green      gardens and countryside, slightly raised
+  buildings  generated houses and palazzi with courtyards (D1, D10)
+  insert_*   landmarks, exported separately for printing in their own orientation (D8)
+"""
+from __future__ import annotations
+
+import hashlib
+import math
+from dataclasses import dataclass
+
+import numpy as np
+import trimesh
+from shapely.geometry import Polygon, box
+from shapely.ops import unary_union
+
+from .osm import OsmData, polygons
+
+
+@dataclass
+class Levels:
+    river_top: float
+    ground_top: float
+    green_top: float
+
+
+def levels(cfg: dict) -> Levels:
+    b = cfg["base"]
+    river_top = b["river_floor_mm"]
+    ground_top = max(b["thickness_mm"], river_top + b["river_depth_mm"])
+    return Levels(river_top, ground_top, ground_top + 0.4)
+
+
+def _rand(osm_id: str, seed: int) -> float:
+    h = hashlib.sha1(f"{seed}:{osm_id}".encode()).digest()
+    return int.from_bytes(h[:4], "big") / 2**32
+
+
+def _fill_small_holes(poly: Polygon, min_area: float) -> Polygon:
+    keep = [r for r in poly.interiors if Polygon(r).area >= min_area]
+    return Polygon(poly.exterior, keep)
+
+
+HEIGHTS: list = []  # (polygon, top z) pairs, used for quick previews
+
+
+def extrude(geom, z0: float, z1: float) -> list[trimesh.Trimesh]:
+    out = []
+    if z1 - z0 <= 0.01:
+        return out
+    for p in polygons(geom):
+        p = p.buffer(0)
+        if p.area < 0.05:
+            continue
+        for q in polygons(p):
+            m = trimesh.creation.extrude_polygon(q, z1 - z0)
+            m.apply_translation((0, 0, z0))
+            out.append(m)
+            HEIGHTS.append((q, z1))
+    return out
+
+
+def compress_height(h: float, start: float, cap: float) -> float:
+    """Leave heights below `start` alone, then ease toward `cap` (D5)."""
+    if h <= start or cap <= start:
+        return min(h, cap) if cap > 0 else h
+    span = cap - start
+    return start + span * (1 - math.exp(-(h - start) / span))
+
+
+def building_height_mm(f, cfg: dict) -> float:
+    bc = cfg["buildings"]
+    k = 1000.0 / cfg["panel"]["scale"]
+    t = f.tags
+    h = None
+    try:
+        if "height" in t:
+            h = float(t["height"].split()[0])
+        elif "building:levels" in t:
+            h = float(t["building:levels"]) * bc["floor_height_m"]
+    except ValueError:
+        h = None
+    if h is None:
+        r = _rand(f.osm_id, bc["seed"])
+        floors = bc["default_floors_min"] + round(r * (bc["default_floors_max"] - bc["default_floors_min"]))
+        if f.geom.area / (k * k) > bc["palazzo_area_m2"]:
+            floors = max(floors, bc["palazzo_floors"])
+        h = floors * bc["floor_height_m"]
+    return h * k
+
+
+def building_mesh(poly: Polygon, base_z: float, wall_h: float, cfg: dict) -> list[trimesh.Trimesh]:
+    bc = cfg["buildings"]
+    k = 1000.0 / cfg["panel"]["scale"]
+    meshes = extrude(poly, base_z, base_z + wall_h)
+    z = base_z + wall_h
+    for i in range(1, bc["roof_steps"] + 1):
+        inner = poly.buffer(-bc["roof_step_inset_m"] * k * i, join_style=2)
+        if inner.is_empty or inner.area < 1.0:
+            break
+        meshes += extrude(inner, z, z + bc["roof_step_height_m"] * k)
+        z += bc["roof_step_height_m"] * k
+    return meshes
+
+
+def match_landmark(f, landmarks: list[dict]) -> dict | None:
+    name = f.tags.get("name", "")
+    for lm in landmarks:
+        if name and name in lm.get("match_name", []):
+            return lm
+    return None
+
+
+def build_tile(data: OsmData, tile_square: Polygon, cfg: dict, landmarks: list[dict]) -> dict[str, trimesh.Trimesh]:
+    HEIGHTS.clear()
+    lv = levels(cfg)
+    bc = cfg["buildings"]
+    k = 1000.0 / cfg["panel"]["scale"]
+    min_court = bc["min_courtyard_m2"] * k * k
+
+    # Water: OSM riverbank areas, with a buffered centre line as fallback.
+    water = unary_union([f.geom for f in data.of("water")])
+    if water.is_empty:
+        water = unary_union([f.geom.buffer(45 * k) for f in data.of("waterway")])
+
+    # Seams along streets (D11): a building belongs to the tile holding its centroid,
+    # and the tile edge bends around buildings so it runs through streets and courtyards.
+    margin = cfg["tiles"].get("seam_margin_mm", 12)
+    core = tile_square.buffer(-margin, join_style=2)
+    owned, foreign = [], []
+    for f in data.of("building"):
+        if not f.geom.intersects(tile_square.buffer(margin)):
+            continue
+        (owned if core.contains(f.geom.centroid) else foreign).append(f)
+    if cfg["tiles"]["seam_mode"] == "streets":
+        tile_poly = unary_union([core] + [f.geom for f in owned]).difference(
+            unary_union([f.geom for f in foreign])).intersection(tile_square)
+    else:
+        tile_poly = tile_square
+        owned = owned + foreign
+
+    tile_water = water.intersection(tile_poly)
+    land = tile_poly.difference(water)
+    green = unary_union([f.geom for f in data.of("green")]).intersection(land)
+    bridges = unary_union([f.geom for f in data.of("bridge")]).intersection(tile_poly)
+
+    parts: dict[str, list] = {"ground": [], "river": [], "green": [], "buildings": []}
+    parts["ground"] += extrude(land.difference(green), 0, lv.ground_top)
+    parts["ground"] += extrude(bridges.intersection(tile_water), 0, lv.ground_top)
+    parts["river"] += extrude(tile_water.difference(bridges), 0, lv.river_top)
+    parts["green"] += extrude(green, 0, lv.green_top)
+
+    lmc = cfg["landmarks"]
+    for f in owned:
+        lm = match_landmark(f, landmarks)
+        geom = f.geom.intersection(tile_poly)
+        for p in polygons(geom):
+            p = _fill_small_holes(p, min_court)
+            if lm is not None:
+                h = lm.get("height_m", 0) * k or building_height_mm(f, cfg)
+                h = compress_height(h, lmc["compress_above_mm"], lmc["height_cap_mm"])
+                parts.setdefault(f"insert_{lm['key']}", []).extend(building_mesh(p, lv.ground_top, h, cfg))
+                continue
+            h = compress_height(building_height_mm(f, cfg), lmc["compress_above_mm"], lmc["height_cap_mm"])
+            # Buildings over the river (Ponte Vecchio shops) stand on the bridge deck.
+            parts["buildings"] += building_mesh(p, lv.ground_top, h, cfg)
+
+    return {name: trimesh.util.concatenate(ms) for name, ms in parts.items() if ms}
+
+
+def tile_square(center_xy: tuple[float, float], size: float) -> Polygon:
+    cx, cy = center_xy
+    s = size / 2
+    return box(cx - s, cy - s, cx + s, cy + s)

@@ -1,0 +1,61 @@
+# Landmarks printed as separate inserts (D8). Matched on OSM name or wikidata.
+# "source" can be "osm" (placeholder from OSM footprint), "code" (built by script), or a path to a model file (D9).
+# Heights are approximate first values; check before printing.
+[[landmark]]
+key = "ponte_vecchio"
+match_name = ["Ponte Vecchio"]
+source = "osm"
+
+[[landmark]]
+key = "duomo"
+match_name = ["Cattedrale di Santa Maria del Fiore", "Duomo di Firenze"]
+source = "osm"
+height_m = 114
+
+[[landmark]]
+key = "campanile"
+match_name = ["Campanile di Giotto"]
+source = "osm"
+height_m = 85
+
+[[landmark]]
+key = "battistero"
+match_name = ["Battistero di San Giovanni"]
+source = "osm"
+height_m = 31
+
+[[landmark]]
+key = "palazzo_vecchio"
+match_name = ["Palazzo Vecchio"]
+source = "osm"
+height_m = 94
+
+[[landmark]]
+key = "bargello"
+match_name = ["Palazzo del Bargello", "Museo Nazionale del Bargello"]
+source = "osm"
+height_m = 57
+
+[[landmark]]
+key = "orsanmichele"
+match_name = ["Orsanmichele", "Chiesa di Orsanmichele"]
+source = "osm"
+height_m = 40
+
+[[landmark]]
+key = "santa_croce"
+match_name = ["Basilica di Santa Croce"]
+source = "osm"
+height_m = 30
+
+[[landmark]]
+key = "palazzo_pitti"
+match_name = ["Palazzo Pitti"]
+source = "osm"
+height_m = 36
+
+[[landmark]]
+key = "santo_spirito"
+match_name = ["Basilica di Santo Spirito"]
+source = "osm"
+height_m = 30

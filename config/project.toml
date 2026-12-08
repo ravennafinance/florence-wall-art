@@ -1,0 +1,55 @@
+# All tunable settings for the Florence wall art pipeline.
+# Model units: millimetres on the print. At scale 1:1000, 1 m in Florence = 1 mm.
+
+[panel]
+width_mm = 2500          # D2: 2.5 x 1 m band along the Arno
+height_mm = 1000
+scale = 1000             # 1:1000
+# Centre of the panel in WGS84 (lon, lat). Roughly between Ponte Vecchio and the Duomo.
+center_lon = 11.2545
+center_lat = 43.7690
+crs = "EPSG:32632"       # UTM zone 32N, metres
+
+[tiles]
+max_size_mm = 250        # P2S plate is 256 mm; keep a margin
+seam_mode = "streets"    # D11: "streets" or "grid"
+
+[base]
+thickness_mm = 4.0       # ground slab under streets and piazzas
+river_depth_mm = 6.0     # D10: Arno recessed below the embankments
+river_floor_mm = 1.6     # minimum material under the river
+
+[terrain]
+enabled = false          # D10: true-scale DEM, switched on once TINITALY data is in
+exaggeration = 1.0
+
+[buildings]
+floor_height_m = 3.6
+default_floors_min = 3
+default_floors_max = 5
+palazzo_area_m2 = 600    # footprints bigger than this get palazzo treatment
+palazzo_floors = 4
+min_courtyard_m2 = 30    # D10: keep inner courtyards and cloisters at least this big
+roof_steps = 3           # terraced roof that reads as a pitched roof from above
+roof_step_inset_m = 0.7
+roof_step_height_m = 0.6
+seed = 1490
+
+[landmarks]
+# D5: heights compress above this cap. D8: landmarks print as separate inserts.
+height_cap_mm = 45
+compress_above_mm = 30
+
+[colors]
+# D4: Bone White base, muted accents picked from renders. Roles map to AMS slots.
+buildings = "bone_white"
+ground = "bone_white"
+river = "accent_river"
+green = "accent_green"
+walls = "accent_stone"
+
+[test_tile]
+# First slice: one tile around the Ponte Vecchio
+center_lon = 11.2531
+center_lat = 43.7680
+size_mm = 250

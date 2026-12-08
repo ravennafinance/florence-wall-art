@@ -1,0 +1,1 @@
+"""Florence wall art pipeline."""
