@@ -7,3 +7,4 @@ lxml
 networkx
 mapbox_earcut
 manifold3d
+pillow

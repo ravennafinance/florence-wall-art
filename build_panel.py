@@ -100,6 +100,7 @@ def main(osm_path: str, skip_landmarks: bool):
     flat = np.sin(np.radians(25))
     img = np.clip(col * (0.25 + 0.75 * sh[..., None] / flat), 0, 1)
     plt.imsave(out / "overview.png", img)
+    export_viewer(heights, panel, out / "viewer")
 
     fig, ax = plt.subplots(figsize=(25, 10), dpi=100)
     ax.imshow(img, extent=(-W / 2, W / 2, -H / 2, H / 2))
@@ -113,6 +114,22 @@ def main(osm_path: str, skip_landmarks: bool):
     report.append(f"total solid volume {total / 1000:.1f} litres (about {total * 1.24 / 1000:.1f} kg PLA if 100% solid)")
     (out / "report.txt").write_text("\n".join(report) + "\n")
     print(report[-1])
+
+
+def export_viewer(heights, panel, vdir: Path, ppm: float = 2.0):
+    """Height and role maps for the web viewer: height in 1/100 mm packed in R (high) and G (low)."""
+    from PIL import Image
+    vdir.mkdir(parents=True, exist_ok=True)
+    hm, rm = preview.heightmap(heights, panel.bounds, ppm, with_roles=True)
+    q = np.clip(np.round(hm * 100), 0, 65535).astype(np.uint16)
+    rgb = np.zeros(q.shape + (3,), np.uint8)
+    rgb[..., 0] = q >> 8
+    rgb[..., 1] = q & 255
+    rgb[..., 2] = rm * 50  # role code, spaced out so it survives any filtering
+    Image.fromarray(rgb, "RGB").save(vdir / "panel_maps.png", optimize=True)
+    (vdir / "panel_meta.json").write_text(
+        '{"width_mm": %g, "height_mm": %g, "px_per_mm": %g, "max_h": %g}' % (
+            panel.bounds[2] - panel.bounds[0], panel.bounds[3] - panel.bounds[1], ppm, float(hm.max())))
 
 
 if __name__ == "__main__":

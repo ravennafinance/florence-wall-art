@@ -46,7 +46,8 @@ def _fill_small_holes(poly: Polygon, min_area: float) -> Polygon:
     return Polygon(poly.exterior, keep)
 
 
-HEIGHTS: list = []  # (polygon, top z) pairs, used for quick previews
+HEIGHTS: list = []  # (polygon, top z, role) triples, used for previews and the web viewer
+ROLE = ["ground"]   # role of the geometry being extruded right now
 
 
 def extrude(geom, z0: float, z1: float) -> list[trimesh.Trimesh]:
@@ -61,7 +62,7 @@ def extrude(geom, z0: float, z1: float) -> list[trimesh.Trimesh]:
             m = trimesh.creation.extrude_polygon(q, z1 - z0)
             m.apply_translation((0, 0, z0))
             out.append(m)
-            HEIGHTS.append((q, z1))
+            HEIGHTS.append((q, z1, ROLE[0]))
     return out
 
 
@@ -198,12 +199,16 @@ def build_tile(data: OsmData, tile_square: Polygon, cfg: dict, landmarks: list[d
     bridges = unary_union(bridge_decks).intersection(tile_poly)
 
     parts: dict[str, list] = {"ground": [], "river": [], "green": [], "buildings": []}
+    ROLE[0] = "ground"
     parts["ground"] += extrude(land.difference(green), 0, lv.ground_top)
     parts["ground"] += extrude(bridges.intersection(tile_water), 0, lv.ground_top)
+    ROLE[0] = "river"
     parts["river"] += extrude(tile_water.difference(bridges), 0, lv.river_top)
+    ROLE[0] = "green"
     parts["green"] += extrude(green, 0, lv.green_top)
 
     lmc = cfg["landmarks"]
+    ROLE[0] = "buildings"
     for f in owned:
         lm = None if skip_landmarks else match_landmark(f, landmarks, proj, water)
         geom = f.geom.intersection(tile_poly)
@@ -215,8 +220,10 @@ def build_tile(data: OsmData, tile_square: Polygon, cfg: dict, landmarks: list[d
                 h = lm.get("height_m", 0) * k or building_height_mm(f, cfg)
                 h = compress_height(h, lmc["compress_above_mm"], lmc["height_cap_mm"])
                 h += lv.ground_top - base_z
+                ROLE[0] = "landmark"
                 parts.setdefault(f"insert_{lm['key']}", []).extend(building_mesh(p, base_z, h, cfg))
                 continue
+            ROLE[0] = "buildings"
             h = compress_height(building_height_mm(f, cfg), lmc["compress_above_mm"], lmc["height_cap_mm"])
             parts["buildings"] += house_meshes(f, p, base_z, h + lv.ground_top - base_z, cfg)
 

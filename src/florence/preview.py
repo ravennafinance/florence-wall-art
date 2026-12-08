@@ -9,12 +9,18 @@ import numpy as np
 from matplotlib.path import Path as MplPath
 
 
-def heightmap(heights, bounds, px_per_mm: float = 4.0) -> np.ndarray:
+ROLE_CODES = {"ground": 0, "river": 1, "green": 2, "buildings": 3, "landmark": 4}
+
+
+def heightmap(heights, bounds, px_per_mm: float = 4.0, with_roles: bool = False):
     minx, miny, maxx, maxy = bounds
     w = int((maxx - minx) * px_per_mm)
     h = int((maxy - miny) * px_per_mm)
     hm = np.zeros((h, w), dtype=np.float32)
-    for poly, z in heights:
+    rm = np.zeros((h, w), dtype=np.uint8)
+    for item in heights:
+        poly, z = item[0], item[1]
+        code = ROLE_CODES.get(item[2] if len(item) > 2 else "ground", 0)
         bx0, by0, bx1, by1 = poly.bounds
         i0 = max(int((bx0 - minx) * px_per_mm), 0); i1 = min(int((bx1 - minx) * px_per_mm) + 1, w)
         j0 = max(int((by0 - miny) * px_per_mm), 0); j1 = min(int((by1 - miny) * px_per_mm) + 1, h)
@@ -29,7 +35,11 @@ def heightmap(heights, bounds, px_per_mm: float = 4.0) -> np.ndarray:
             inside &= ~MplPath(np.asarray(ring.coords)).contains_points(pts)
         inside = inside.reshape(X.shape)
         block = hm[j0:j1, i0:i1]
-        np.maximum(block, np.where(inside, z, 0), out=block)
+        win = inside & (z >= block)
+        block[win] = z
+        rm[j0:j1, i0:i1][win] = code
+    if with_roles:
+        return hm[::-1], rm[::-1]
     return hm[::-1]  # north up
 
 
