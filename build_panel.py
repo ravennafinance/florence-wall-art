@@ -22,7 +22,7 @@ import numpy as np
 import trimesh
 from shapely.geometry import box
 
-from florence import config, model, preview
+from florence import config, fill, model, preview
 from florence.osm import Projector, load_osm
 
 BONE = np.array([0.93, 0.91, 0.86])
@@ -45,6 +45,11 @@ def main(osm_path: str, skip_landmarks: bool):
     tw, th = W / ncol, H / nrow
     slack_x = (tc["max_size_mm"] - tw) / 2
     slack_y = (tc["max_size_mm"] - th) / 2
+    extra = fill.compute(data, panel, cfg)
+    data.features += extra
+    trees = fill.trees(data, [], panel, cfg)
+    print(f"filled: {sum(e.kind == 'building' for e in extra)} house areas, "
+          f"{sum(e.kind == 'green' for e in extra)} gardens, {len(trees)} trees", flush=True)
     squares = {}
     for r in range(nrow):
         for c in range(ncol):
@@ -75,7 +80,7 @@ def main(osm_path: str, skip_landmarks: bool):
     t0 = time.time()
     for (r, c), sq in squares.items():
         parts = model.build_tile(data, sq, cfg, landmarks, proj, owner=owner, tile_id=(r, c),
-                                 panel=panel, skip_landmarks=skip_landmarks)
+                                 panel=panel, skip_landmarks=skip_landmarks, trees=trees)
         heights += list(model.HEIGHTS)
         scene = trimesh.Scene()
         for name, mesh in parts.items():

@@ -85,12 +85,12 @@ def _dims(poly: Polygon) -> tuple[float, float]:
     return a, b
 
 
-def roof_layers(plot: Polygon, band: Polygon, z0: float, cfg: dict, k: float):
+def roof_layers(plot: Polygon, band: Polygon, z0: float, cfg: dict, k: float, pitch: float | None = None):
     """Pitched roof as thin stacked layers: each layer is the roof band shrunk inward, clipped
     to the plot. The band shrinks from both long sides, so the ridge follows the street."""
     hc = cfg["houses"]
     dz = hc["roof_layer_mm"]
-    inset = dz / math.tan(math.radians(hc["roof_pitch_deg"]))
+    inset = dz / math.tan(math.radians(pitch or hc["roof_pitch_deg"]))
     layers = []
     z = z0
     i = 1

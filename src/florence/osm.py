@@ -41,6 +41,9 @@ def classify(tags: dict) -> str:
     if tags.get("leisure") in ("garden", "park") or tags.get("landuse") in (
         "grass", "meadow", "farmland", "orchard", "vineyard", "forest", "allotments", "village_green"):
         return "green"
+    if tags.get("place") == "square" or (tags.get("highway") == "pedestrian" and
+                                          (tags.get("area") == "yes" or tags.get("type") == "multipolygon")):
+        return "square"
     if tags.get("man_made") == "bridge":
         return "bridge"
     if tags.get("waterway") == "river":
@@ -86,7 +89,7 @@ def load_osm(path: str, proj: Projector) -> OsmData:
         if not kind or len(pts) < 2:
             continue
         closed = refs[0] == refs[-1] and len(pts) >= 4
-        if kind in ("building", "water", "green", "bridge") and closed:
+        if kind in ("building", "water", "green", "bridge", "square") and closed:
             geom = Polygon(pts).buffer(0)
         elif kind in ("highway", "wall", "waterway"):
             geom = LineString(pts)
@@ -97,7 +100,7 @@ def load_osm(path: str, proj: Projector) -> OsmData:
     for r in root.iter("relation"):
         tags = {t.get("k"): t.get("v") for t in r.iter("tag")}
         kind = classify(tags)
-        if kind not in ("building", "water", "green") or tags.get("type") not in ("multipolygon", "building"):
+        if kind not in ("building", "water", "green", "square") or tags.get("type") not in ("multipolygon", "building"):
             continue
         outer, inner = [], []
         for m in r.iter("member"):

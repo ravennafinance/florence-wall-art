@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import trimesh
-from shapely.geometry import Polygon, box
+from shapely.geometry import Point, Polygon, box
 from shapely.ops import unary_union
 
 from .osm import OsmData, polygons
@@ -111,20 +111,60 @@ def building_mesh(poly: Polygon, base_z: float, wall_h: float, cfg: dict) -> lis
 
 
 def house_meshes(f, poly: Polygon, base_z: float, wall_h: float, cfg: dict) -> list[trimesh.Trimesh]:
-    """Split a block into houses, vary their heights, and give each a pitched roof."""
+    """Split a block into houses, vary their heights, and give each a pitched roof.
+    Adds tower houses, altane (roof loggias) and whole palazzi around a courtyard."""
     k = 1000.0 / cfg["panel"]["scale"]
-    hc = cfg["houses"]
+    hc, vc = cfg["houses"], cfg["variety"]
+    seed = cfg["buildings"]["seed"]
+    block_rng = houses.rng_for(f"{f.osm_id}:block", seed)
+    pitch = hc["roof_pitch_deg"] + block_rng.uniform(-1, 1) * vc["pitch_jitter_deg"]
+    big_court = any(Polygon(r).area >= 100 * k * k for r in poly.interiors)
+    palazzo = (big_court and poly.area <= vc["palazzo_max_m2"] * k * k and "generated" not in f.tags)
     named = bool(f.tags.get("name")) and hc.get("keep_whole_if_named", True)
-    plots = [(poly, poly, 1.0)] if named else houses.split_block(poly, k, cfg, f.osm_id)
+    if palazzo or named:
+        plots = [(poly, poly, 1.0)]
+        if palazzo and not named and "building:levels" not in f.tags:
+            wall_h = cfg["buildings"]["palazzo_floors"] * vc["palazzo_floor_height_m"] * k * cfg["buildings"].get("vertical_scale", 1.0)
+    else:
+        plots = houses.split_block(poly, k, cfg, f.osm_id)
     floor = cfg["buildings"]["floor_height_m"] * k
     out = []
     for i, (plot, band, factor) in enumerate(plots):
-        rng = houses.rng_for(f"{f.osm_id}:{i}", cfg["buildings"]["seed"])
+        rng = houses.rng_for(f"{f.osm_id}:{i}", seed)
         jitter = rng.integers(-hc["height_jitter_floors"], hc["height_jitter_floors"] + 1) * floor
         h = max(2 * floor, wall_h * factor + jitter)
+        roll = rng.random()
+        if len(plots) > 1 and plot.area < 120 * k * k and roll < vc["tower_share"]:
+            lo, hi = vc["tower_height_m"]
+            h = rng.uniform(lo, hi) * k
+            out += extrude(plot, base_z, base_z + h)
+            for layer, z0, z1 in houses.roof_layers(plot, plot, base_z + h, cfg, k, pitch=18):
+                out += extrude(layer, z0, z1)
+            continue
         out += extrude(plot, base_z, base_z + h)
-        for layer, z0, z1 in houses.roof_layers(plot, band, base_z + h, cfg, k):
+        top = base_z + h
+        for layer, z0, z1 in houses.roof_layers(plot, band, base_z + h, cfg, k, pitch=pitch):
             out += extrude(layer, z0, z1)
+            top = z1
+        if roll > 1 - vc["altana_share"] and plot.area > 45 * k * k:
+            c = plot.representative_point()
+            s2 = 1.8 * k
+            alt = box(c.x - s2, c.y - s2, c.x + s2, c.y + s2).intersection(plot)
+            if not alt.is_empty:
+                out += extrude(alt, base_z + h, max(top, base_z + h) + 2.2 * k)
+    return out
+
+
+def tree_meshes(trees, tile_poly, z0: float) -> list[trimesh.Trimesh]:
+    out = []
+    for x, y, r, hgt in trees:
+        if not tile_poly.contains(Point(x, y)):
+            continue
+        m = trimesh.creation.icosphere(subdivisions=1, radius=1.0)
+        m.apply_scale((r, r, hgt))
+        m.apply_translation((x, y, z0 + hgt * 0.55))
+        out.append(m)
+        HEIGHTS.append((Point(x, y).buffer(r * 0.8, 6), z0 + hgt * 1.4, "green"))
     return out
 
 
@@ -146,7 +186,7 @@ def match_landmark(f, landmarks: list[dict], proj=None, water=None) -> dict | No
 
 def build_tile(data: OsmData, tile_square: Polygon, cfg: dict, landmarks: list[dict], proj=None,
                owner: dict | None = None, tile_id=None, panel: Polygon | None = None,
-               skip_landmarks: bool = False) -> dict[str, trimesh.Trimesh]:
+               skip_landmarks: bool = False, trees=None) -> dict[str, trimesh.Trimesh]:
     HEIGHTS.clear()
     lv = levels(cfg)
     bc = cfg["buildings"]
@@ -206,6 +246,8 @@ def build_tile(data: OsmData, tile_square: Polygon, cfg: dict, landmarks: list[d
     parts["river"] += extrude(tile_water.difference(bridges), 0, lv.river_top)
     ROLE[0] = "green"
     parts["green"] += extrude(green, 0, lv.green_top)
+    if trees:
+        parts["green"] += tree_meshes(trees, green, lv.green_top - 0.3)
 
     lmc = cfg["landmarks"]
     ROLE[0] = "buildings"

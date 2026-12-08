@@ -53,6 +53,33 @@ roof_layer_mm = 0.2         # one roof step per print layer
 roof_max_height_m = 3.5     # caps the ridge on deep buildings
 keep_whole_if_named = true  # named palazzi keep one roof around their courtyard
 
+[fill]
+# D7: open space as it was in 1490
+house_squares = ["Piazza della Repubblica"]   # squares that were dense quarters in 1490
+street_m = 5.0
+alley_spacing_m = 28
+quay_width_m = 28        # 19th-century quays within this distance of the water get houses
+quay_path_m = 4          # narrow path left along the water
+gap_m = 1.5              # minimum gap kept to existing buildings
+min_lot_m2 = 60
+min_gap_m2 = 150         # smaller gaps stay open (courtyards, alleys)
+gap_house_share = 0.6    # gaps next to a road: share that becomes houses, the rest gardens
+min_garden_m2 = 200
+
+[trees]
+spacing_m = 7
+edge_m = 2
+radius_min_m = 2.0
+radius_max_m = 3.5
+
+[variety]
+tower_share = 0.025      # share of plots that are tower houses
+tower_height_m = [20, 30]
+altana_share = 0.12      # share of houses with a small open roof loggia
+pitch_jitter_deg = 4     # roof pitch varies this much either way per block
+palazzo_floor_height_m = 4.5
+palazzo_max_m2 = 2500    # footprints with a real courtyard and up to this size stay one palazzo
+
 [landmarks]
 # D5: heights compress above this cap. D8: landmarks print as separate inserts.
 height_cap_mm = 45
