@@ -143,7 +143,9 @@ def match_landmark(f, landmarks: list[dict], proj=None, water=None) -> dict | No
     return None
 
 
-def build_tile(data: OsmData, tile_square: Polygon, cfg: dict, landmarks: list[dict], proj=None) -> dict[str, trimesh.Trimesh]:
+def build_tile(data: OsmData, tile_square: Polygon, cfg: dict, landmarks: list[dict], proj=None,
+               owner: dict | None = None, tile_id=None, panel: Polygon | None = None,
+               skip_landmarks: bool = False) -> dict[str, trimesh.Trimesh]:
     HEIGHTS.clear()
     lv = levels(cfg)
     bc = cfg["buildings"]
@@ -164,7 +166,18 @@ def build_tile(data: OsmData, tile_square: Polygon, cfg: dict, landmarks: list[d
         if not f.geom.intersects(tile_square.buffer(margin)):
             continue
         (owned if core.contains(f.geom.centroid) else foreign).append(f)
-    if cfg["tiles"]["seam_mode"] == "streets":
+    if owner is not None:
+        # Whole panel: owner(f) says which tile each building belongs to.
+        mine = [f for f in data.of("building") if owner.get(f.osm_id) == tile_id]
+        others = [f for f in data.of("building")
+                  if owner.get(f.osm_id) not in (None, tile_id) and f.geom.intersects(tile_square)]
+        tile_poly = unary_union([tile_square] + [f.geom for f in mine]).difference(
+            unary_union([f.geom for f in others]))
+        if panel is not None:
+            tile_poly = tile_poly.intersection(panel)
+        cut = [f for f in data.of("building") if f.osm_id not in owner and f.geom.intersects(tile_square)]
+        owned = mine + cut
+    elif cfg["tiles"]["seam_mode"] == "streets":
         tile_poly = unary_union([core] + [f.geom for f in owned]).difference(
             unary_union([f.geom for f in foreign])).intersection(tile_square)
     else:
@@ -192,7 +205,7 @@ def build_tile(data: OsmData, tile_square: Polygon, cfg: dict, landmarks: list[d
 
     lmc = cfg["landmarks"]
     for f in owned:
-        lm = match_landmark(f, landmarks, proj, water)
+        lm = None if skip_landmarks else match_landmark(f, landmarks, proj, water)
         geom = f.geom.intersection(tile_poly)
         # Buildings standing over the river go down to the tile bottom so they print without overhangs.
         base_z = 0.0 if water.contains(f.geom.centroid) else lv.ground_top

@@ -7,12 +7,13 @@ height_mm = 1000
 scale = 1000             # 1:1000
 # Centre of the panel in WGS84 (lon, lat). Roughly between Ponte Vecchio and the Duomo.
 center_lon = 11.2545
-center_lat = 43.7690
+center_lat = 43.7697      # shifted north so the Duomo fits
 crs = "EPSG:32632"       # UTM zone 32N, metres
 
 [tiles]
 max_size_mm = 250        # P2S plate is 256 mm; keep a margin
 seam_mode = "streets"    # D11: "streets" or "grid"
+seam_slack_mm = 10       # room for buildings crossing a seam; bigger ones are cut at a party wall
 
 [base]
 thickness_mm = 4.0       # ground slab under streets and piazzas
