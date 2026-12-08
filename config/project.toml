@@ -35,6 +35,21 @@ roof_step_inset_m = 0.7
 roof_step_height_m = 0.6
 seed = 1490
 
+[houses]
+# Blocks are split into house plots along the street (D1). Ridges follow the street.
+depth_min_m = 9.0
+depth_max_m = 13.0
+width_min_m = 5.0
+width_max_m = 11.0
+min_block_m2 = 120          # smaller footprints stay one house
+second_ring_m2 = 900        # interiors bigger than this get a second, lower ring
+inner_height_factor = 0.8
+height_jitter_floors = 1    # neighbouring houses differ by up to this many floors
+roof_pitch_deg = 24         # terracotta roofs, roughly 20 to 30 degrees
+roof_layer_mm = 0.2         # one roof step per print layer
+roof_max_height_m = 4.5     # caps the ridge on deep buildings
+keep_whole_if_named = true  # named palazzi keep one roof around their courtyard
+
 [landmarks]
 # D5: heights compress above this cap. D8: landmarks print as separate inserts.
 height_cap_mm = 45

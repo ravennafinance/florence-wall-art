@@ -19,6 +19,7 @@ from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
 from .osm import OsmData, polygons
+from . import houses
 
 
 @dataclass
@@ -107,6 +108,24 @@ def building_mesh(poly: Polygon, base_z: float, wall_h: float, cfg: dict) -> lis
     return meshes
 
 
+def house_meshes(f, poly: Polygon, base_z: float, wall_h: float, cfg: dict) -> list[trimesh.Trimesh]:
+    """Split a block into houses, vary their heights, and give each a pitched roof."""
+    k = 1000.0 / cfg["panel"]["scale"]
+    hc = cfg["houses"]
+    named = bool(f.tags.get("name")) and hc.get("keep_whole_if_named", True)
+    plots = [(poly, poly, 1.0)] if named else houses.split_block(poly, k, cfg, f.osm_id)
+    floor = cfg["buildings"]["floor_height_m"] * k
+    out = []
+    for i, (plot, band, factor) in enumerate(plots):
+        rng = houses.rng_for(f"{f.osm_id}:{i}", cfg["buildings"]["seed"])
+        jitter = rng.integers(-hc["height_jitter_floors"], hc["height_jitter_floors"] + 1) * floor
+        h = max(2 * floor, wall_h * factor + jitter)
+        out += extrude(plot, base_z, base_z + h)
+        for layer, z0, z1 in houses.roof_layers(plot, band, base_z + h, cfg, k):
+            out += extrude(layer, z0, z1)
+    return out
+
+
 def match_landmark(f, landmarks: list[dict], proj=None, water=None) -> dict | None:
     """Match by OSM name, or by a point and radius (optionally only buildings over water)."""
     name = f.tags.get("name", "")
@@ -185,7 +204,7 @@ def build_tile(data: OsmData, tile_square: Polygon, cfg: dict, landmarks: list[d
                 parts.setdefault(f"insert_{lm['key']}", []).extend(building_mesh(p, base_z, h, cfg))
                 continue
             h = compress_height(building_height_mm(f, cfg), lmc["compress_above_mm"], lmc["height_cap_mm"])
-            parts["buildings"] += building_mesh(p, base_z, h + lv.ground_top - base_z, cfg)
+            parts["buildings"] += house_meshes(f, p, base_z, h + lv.ground_top - base_z, cfg)
 
     return {name: solid_union(ms) for name, ms in parts.items() if ms}
 
