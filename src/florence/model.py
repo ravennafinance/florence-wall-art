@@ -221,7 +221,7 @@ def solid_union(meshes: list[trimesh.Trimesh]) -> trimesh.Trimesh:
     if not ms:
         return trimesh.util.concatenate(meshes)
     u = mf.Manifold.batch_boolean(ms, mf.OpType.Add).to_mesh()
-    return trimesh.Trimesh(vertices=u.vert_properties[:, :3], faces=u.tri_verts, process=True)
+    return trimesh.Trimesh(vertices=u.vert_properties[:, :3], faces=u.tri_verts, process=False)
 
 
 def tile_square(center_xy: tuple[float, float], size: float) -> Polygon:
